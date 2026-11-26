@@ -449,6 +449,7 @@ class App(ctk.CTk):
         self.tab_discovery = self.tabview.add("URL Discovery")
         self.tab_prod_sourcing = self.tabview.add("Product Sourcing")
         self.tab_niche_explorer = self.tabview.add("Niche Explorer")
+        self.tab_region_explorer = self.tabview.add("Region Explorer")
         self.tab_suppliers = self.tabview.add("Suppliers Scraper")
         self.tab_sup_db = self.tabview.add("Suppliers Database")
         self.tab_buyers = self.tabview.add("Buyers Scraper")
@@ -462,6 +463,7 @@ class App(ctk.CTk):
         self.setup_discovery_tab()
         self.setup_prod_sourcing_tab()
         self.setup_niche_explorer_tab()
+        self.setup_region_explorer_tab()
         self.setup_suppliers_tab()
         self.setup_sup_db_tab()
         self.setup_buyers_tab()
@@ -510,6 +512,7 @@ class App(ctk.CTk):
             'Kuwait (kw-en)', 'Oman (om-en)', 'Bahrain (bh-en)', 'South Africa (za-en)', 
             'Romania (ro-ro)', 'Finland (fi-fi)', 'Albania (al-al)', 'Moldova (md-ro)'
         ]
+        self.load_custom_regions()
         self.indian_city_regions = [
             'Mumbai', 'Bhiwandi', 'Navi Mumbai', 'Thane', 'Pune', 'Chakan', 'Delhi NCR', 
             'Gurgaon', 'Noida', 'Faridabad', 'Ghaziabad', 'Bangalore', 'Hyderabad', 
@@ -6078,6 +6081,1155 @@ IMPORTANT: Return clean niche titles without embedding the niche code or number 
 
         btn_cancel = ctk.CTkButton(btn_bar, text="Cancel", command=win.destroy, fg_color="#565b5e", hover_color="#343638", width=90)
         btn_cancel.pack(side="right", padx=5)
+
+    # =========================================================================
+    # CUSTOM REGIONS PERSISTENCE & REGION EXPLORER TAB
+    # =========================================================================
+
+    def load_custom_regions(self):
+        """Loads user-added emerging countries/regions from custom_regions.json into self.country_regions."""
+        import json
+        cfg_file = "custom_regions.json"
+        if os.path.exists(cfg_file):
+            try:
+                with open(cfg_file, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                if isinstance(saved, list):
+                    existing_lower = {r.split(" (")[0].strip().lower() for r in self.country_regions}
+                    for item in saved:
+                        s = str(item).strip()
+                        if s and s.split(" (")[0].strip().lower() not in existing_lower:
+                            self.country_regions.append(s)
+                            existing_lower.add(s.split(" (")[0].strip().lower())
+            except Exception as e:
+                if hasattr(self, "logger"):
+                    self.logger.warning(f"Failed to load custom_regions.json: {e}")
+
+    def save_custom_regions(self):
+        """Persists self.country_regions to custom_regions.json."""
+        import json
+        try:
+            with open("custom_regions.json", "w", encoding="utf-8") as f:
+                json.dump(self.country_regions, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            if hasattr(self, "logger"):
+                self.logger.warning(f"Failed to save custom_regions.json: {e}")
+
+    def add_country_to_app(self, country_name: str, region_code: str = "") -> tuple[bool, str]:
+        """Adds a new country/region to self.country_regions, persists it, and refreshes all dropdowns."""
+        c_clean = str(country_name).strip()
+        if not c_clean:
+            return False, ""
+
+        # Check if already present by country name
+        c_lower = c_clean.split(" (")[0].strip().lower()
+        for existing in self.country_regions:
+            if existing.split(" (")[0].strip().lower() == c_lower:
+                return False, existing
+
+        code_clean = str(region_code).strip().lower()
+        if not code_clean or code_clean in ["nan", "none", "unknown"]:
+            prefix = "".join(ch for ch in c_lower if ch.isalpha())[:2] or "wt"
+            code_clean = f"{prefix}-en"
+
+        formatted = c_clean if "(" in c_clean and ")" in c_clean else f"{c_clean} ({code_clean})"
+        self.country_regions.append(formatted)
+        self.save_custom_regions()
+
+        # Refresh dropdowns across all tabs
+        try:
+            if hasattr(self, "region_dropdown") and hasattr(self, "strategy_var"):
+                if self.strategy_var.get() != "Warehouses":
+                    self.region_dropdown.configure(values=self.country_regions)
+            if hasattr(self, "prod_region_dropdown"):
+                self.prod_region_dropdown.configure(values=self.country_regions)
+            if hasattr(self, "niche_region_dropdown"):
+                self.niche_region_dropdown.configure(values=self.country_regions)
+        except Exception as e:
+            self.logger.warning(f"Dropdown refresh warning: {e}")
+
+        self.logger.info(f"Added new country/region '{formatted}' to app countries list.")
+        return True, formatted
+
+    def setup_region_explorer_tab(self):
+        """Sets up the Region Explorer tab to discover emerging global markets, their opportunistic niches/products, and import them into the app."""
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.tab_region_explorer.grid_columnconfigure(0, weight=1)
+        self.tab_region_explorer.grid_rowconfigure(0, weight=0)
+        self.tab_region_explorer.grid_rowconfigure(1, weight=0)
+        self.tab_region_explorer.grid_rowconfigure(2, weight=0)
+        self.tab_region_explorer.grid_rowconfigure(3, weight=1)
+
+        self.macro_region_options = [
+            "All Emerging Markets",
+            "Southeast Asia (ASEAN)",
+            "Middle East & GCC",
+            "Africa (East, West & South)",
+            "Latin America (LATAM)",
+            "Eastern Europe & Balkans",
+            "Central Asia & CIS",
+            "South Asia & Indian Ocean"
+        ]
+
+        # 1. Top Control / Search Bar (Row 0)
+        search_frame = ctk.CTkFrame(self.tab_region_explorer)
+        search_frame.grid(row=0, column=0, padx=10, pady=(10, 4), sticky="ew")
+
+        lbl_macro = ctk.CTkLabel(search_frame, text="🌐 Macro Region:", font=("Arial", 12, "bold"))
+        lbl_macro.pack(side="left", padx=(10, 4), pady=7)
+
+        self.region_exp_macro_var = ctk.StringVar(value="All Emerging Markets")
+        self.region_exp_macro_dropdown = ctk.CTkOptionMenu(
+            search_frame,
+            values=self.macro_region_options,
+            variable=self.region_exp_macro_var,
+            command=self.on_region_explorer_filter_changed,
+            width=185
+        )
+        self.region_exp_macro_dropdown.pack(side="left", padx=4, pady=7)
+
+        lbl_flow = ctk.CTkLabel(search_frame, text="🔄 Trade Flow:", font=("Arial", 12, "bold"))
+        lbl_flow.pack(side="left", padx=(8, 4), pady=7)
+
+        self.region_exp_flow_var = ctk.StringVar(value="All Flows")
+        self.region_exp_flow_dropdown = ctk.CTkOptionMenu(
+            search_frame,
+            values=["All Flows", "Export from India", "Two-Way Trade", "Import to India"],
+            variable=self.region_exp_flow_var,
+            command=self.on_region_explorer_filter_changed,
+            width=135
+        )
+        self.region_exp_flow_dropdown.pack(side="left", padx=4, pady=7)
+
+        lbl_rating = ctk.CTkLabel(search_frame, text="⭐ Opportunity:", font=("Arial", 12, "bold"))
+        lbl_rating.pack(side="left", padx=(8, 4), pady=7)
+
+        self.region_exp_rating_var = ctk.StringVar(value="All Ratings")
+        self.region_exp_rating_dropdown = ctk.CTkOptionMenu(
+            search_frame,
+            values=["All Ratings", "⭐⭐⭐⭐⭐ Very High", "⭐⭐⭐⭐ High", "⭐⭐⭐ Moderate"],
+            variable=self.region_exp_rating_var,
+            command=self.on_region_explorer_filter_changed,
+            width=150
+        )
+        self.region_exp_rating_dropdown.pack(side="left", padx=4, pady=7)
+
+        self.region_exp_keyword_entry = ctk.CTkEntry(
+            search_frame,
+            placeholder_text="Optional Focus (e.g. EV, grid switchgear, solar, auto spares)...",
+            width=215
+        )
+        self.region_exp_keyword_entry.pack(side="left", padx=6, pady=7)
+        self.region_exp_keyword_entry.bind("<Return>", lambda event: self.start_region_exploration_search())
+
+        self.btn_region_explore = ctk.CTkButton(
+            search_frame,
+            text="✨ Explore Emerging Markets (AI)",
+            command=self.start_region_exploration_search,
+            width=205,
+            fg_color="#1f7a1f",
+            hover_color="#145214",
+            font=("Arial", 12, "bold")
+        )
+        self.btn_region_explore.pack(side="left", padx=(6, 10), pady=7)
+
+        self.lbl_region_exp_status = ctk.CTkLabel(
+            search_frame,
+            text="",
+            font=("Arial", 11, "italic"),
+            text_color="#2ecc71"
+        )
+        self.lbl_region_exp_status.pack(side="left", padx=4, pady=7)
+
+        # 2. Interactive Macro-Region Portfolio Grid (Row 1)
+        self.region_exp_grid_visible = True
+        self.region_exp_grid_container = ctk.CTkFrame(
+            self.tab_region_explorer, fg_color="#181b20", corner_radius=8, border_width=1, border_color="#282e36"
+        )
+        self.region_exp_grid_container.grid(row=1, column=0, padx=10, pady=(2, 6), sticky="ew")
+
+        grid_hdr = ctk.CTkFrame(self.region_exp_grid_container, fg_color="transparent")
+        grid_hdr.pack(fill="x", padx=10, pady=(6, 4))
+
+        lbl_grid_title = ctk.CTkLabel(
+            grid_hdr,
+            text="🗺️ Global Emerging Markets & Opportunistic Regions:",
+            font=("Arial", 12, "bold"),
+            text_color="#ffffff"
+        )
+        lbl_grid_title.pack(side="left")
+
+        self.lbl_region_exp_summary = ctk.CTkLabel(
+            grid_hdr,
+            text="Loading Emerging Markets Matrix...",
+            font=("Arial", 11, "italic"),
+            text_color="#58a6ff"
+        )
+        self.lbl_region_exp_summary.pack(side="left", padx=(12, 10))
+
+        btn_show_all = ctk.CTkButton(
+            grid_hdr,
+            text="🌟 Show All Regions",
+            command=lambda: self.on_region_explorer_card_clicked("All Emerging Markets"),
+            width=125,
+            height=24,
+            fg_color="#005b96",
+            hover_color="#003f66",
+            font=("Arial", 11, "bold")
+        )
+        btn_show_all.pack(side="right", padx=(6, 0))
+
+        self.btn_toggle_region_exp_grid = ctk.CTkButton(
+            grid_hdr,
+            text="👁️ Hide Grid",
+            command=self.toggle_region_explorer_grid,
+            width=90,
+            height=24,
+            fg_color="#3a3a3a",
+            hover_color="#2b2b2b",
+            font=("Arial", 11)
+        )
+        self.btn_toggle_region_exp_grid.pack(side="right")
+
+        self.region_exp_cards_frame = ctk.CTkFrame(self.region_exp_grid_container, fg_color="transparent")
+        self.region_exp_cards_frame.pack(fill="x", padx=8, pady=(2, 8))
+        for c in range(4):
+            self.region_exp_cards_frame.grid_columnconfigure(c, weight=1, uniform="region_exp_group")
+
+        self.region_exp_cards = {}
+        self.active_region_exp_card = "All Emerging Markets"
+        self.build_region_explorer_grid()
+
+        # 3. Action Toolbar (Row 2)
+        btn_bar = ctk.CTkFrame(self.tab_region_explorer, fg_color="transparent")
+        btn_bar.grid(row=2, column=0, padx=10, pady=(2, 6), sticky="ew")
+
+        btn_add_all = ctk.CTkButton(
+            btn_bar,
+            text="🚀 Add to Countries, Niches & Products",
+            command=self.add_selected_region_to_all,
+            width=245,
+            fg_color="#1f7a1f",
+            hover_color="#145214",
+            font=("Arial", 11, "bold")
+        )
+        btn_add_all.pack(side="left", padx=(0, 6))
+
+        btn_add_country = ctk.CTkButton(
+            btn_bar,
+            text="🌍 Add Country Only",
+            command=self.add_selected_region_country_only,
+            width=135,
+            fg_color="#005b96",
+            hover_color="#003f66"
+        )
+        btn_add_country.pack(side="left", padx=(0, 6))
+
+        btn_add_niches = ctk.CTkButton(
+            btn_bar,
+            text="🏷️ Add to Niches",
+            command=self.add_selected_region_niches_only,
+            width=115,
+            fg_color="#4b0082",
+            hover_color="#330059"
+        )
+        btn_add_niches.pack(side="left", padx=(0, 6))
+
+        btn_add_prods = ctk.CTkButton(
+            btn_bar,
+            text="📦 Add to Products",
+            command=self.add_selected_region_products_only,
+            width=125,
+            fg_color="#b35900",
+            hover_color="#804000"
+        )
+        btn_add_prods.pack(side="left", padx=(0, 6))
+
+        btn_pivot_buy = ctk.CTkButton(
+            btn_bar,
+            text="🔍 Source Buyers",
+            command=self.pivot_selected_region_to_buyers,
+            width=115,
+            fg_color="#5c3c00",
+            hover_color="#3d2800"
+        )
+        btn_pivot_buy.pack(side="left", padx=(0, 6))
+
+        btn_copy = ctk.CTkButton(
+            btn_bar,
+            text="📋 Copy",
+            command=self.copy_selected_region_details,
+            width=75,
+            fg_color="#3a3a3a",
+            hover_color="#2b2b2b"
+        )
+        btn_copy.pack(side="left", padx=(0, 6))
+
+        btn_open_excel = ctk.CTkButton(
+            btn_bar,
+            text="📂 Open Excel",
+            command=lambda: self.open_excel_file("Regions_Matrix.xlsx"),
+            width=95,
+            fg_color="#2d572c",
+            hover_color="#1f3d1e"
+        )
+        btn_open_excel.pack(side="left", padx=(0, 6))
+
+        btn_clean = ctk.CTkButton(
+            btn_bar,
+            text="🧹 Clean Matrix",
+            command=lambda: self.clean_local_matrix("Regions_Matrix.xlsx", self.region_exp_tree),
+            width=100,
+            fg_color="#b30000",
+            hover_color="#800000"
+        )
+        btn_clean.pack(side="left", padx=(0, 6))
+
+        btn_delete_all = ctk.CTkButton(
+            btn_bar,
+            text="🗑️ Delete All",
+            command=lambda: self.delete_all_entries("Regions_Matrix.xlsx", self.region_exp_tree),
+            width=90,
+            fg_color="#660000",
+            hover_color="#4d0000"
+        )
+        btn_delete_all.pack(side="left", padx=6)
+
+        # 4. Treeview Frame (Row 3)
+        tree_frame = ctk.CTkFrame(self.tab_region_explorer)
+        tree_frame.grid(row=3, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        tree_frame.grid_columnconfigure(0, weight=1)
+        tree_frame.grid_rowconfigure(0, weight=1)
+
+        self.region_exp_tree = ttk.Treeview(tree_frame, show='headings')
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.region_exp_tree.yview)
+        hsb = ttk.Scrollbar(tree_frame, orient="horizontal", command=self.region_exp_tree.xview)
+        self.region_exp_tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.region_exp_tree.grid(row=0, column=0, sticky='nsew')
+        vsb.grid(row=0, column=1, sticky='ns')
+        hsb.grid(row=1, column=0, sticky='ew')
+
+        self.region_exp_tree.bind("<Double-1>", lambda event: self.copy_selected_region_details())
+
+        region_exp_menu = tk.Menu(self.tab_region_explorer, tearoff=0)
+        region_exp_menu.add_command(label="🚀 Add to Countries, Niches & Products", command=self.add_selected_region_to_all)
+        region_exp_menu.add_command(label="🌍 Add Country to Dropdowns Only", command=self.add_selected_region_country_only)
+        region_exp_menu.add_command(label="🏷️ Add Opportunistic Niches to Niche Explorer", command=self.add_selected_region_niches_only)
+        region_exp_menu.add_command(label="📦 Add Opportunistic Products to Product Sourcing", command=self.add_selected_region_products_only)
+        region_exp_menu.add_separator()
+        region_exp_menu.add_command(label="🔍 Source Buyers in URL Discovery", command=self.pivot_selected_region_to_buyers)
+        region_exp_menu.add_command(label="📋 Copy Market Details", command=self.copy_selected_region_details)
+        region_exp_menu.add_command(label="📂 Open Regions_Matrix.xlsx", command=lambda: self.open_excel_file("Regions_Matrix.xlsx"))
+
+        def on_region_right_click(event):
+            item = self.region_exp_tree.identify_row(event.y)
+            if item:
+                self.region_exp_tree.selection_set(item)
+                try:
+                    region_exp_menu.tk_popup(event.x_root, event.y_root)
+                finally:
+                    region_exp_menu.grab_release()
+
+        self.region_exp_tree.bind("<Button-3>", on_region_right_click)
+
+        # 5. Initialize & Load Regions_Matrix.xlsx
+        self.ensure_regions_matrix_exists()
+        self.load_regions_matrix()
+
+    def toggle_region_explorer_grid(self):
+        """Toggles visibility of the Macro-Region Grid."""
+        if self.region_exp_grid_visible:
+            self.region_exp_cards_frame.pack_forget()
+            self.btn_toggle_region_exp_grid.configure(text="👁️ Show Grid")
+            self.region_exp_grid_visible = False
+        else:
+            self.region_exp_cards_frame.pack(fill="x", padx=8, pady=(2, 8))
+            self.btn_toggle_region_exp_grid.configure(text="👁️ Hide Grid")
+            self.region_exp_grid_visible = True
+
+    def build_region_explorer_grid(self):
+        """Constructs the interactive 4x2 grid of emerging macro-region cards."""
+        card_defs = [
+            ("All Emerging Markets", "🌟", "All Emerging Markets", "Global Growth Corridors"),
+            ("Southeast Asia (ASEAN)", "🌴", "Southeast Asia (ASEAN)", "Vietnam, Indonesia, Thailand..."),
+            ("Middle East & GCC", "🏜️", "Middle East & GCC", "Saudi, Oman, Egypt, Jordan..."),
+            ("Africa (East, West & South)", "🌍", "Africa", "Kenya, Nigeria, Morocco, SA..."),
+            ("Latin America (LATAM)", "🌎", "Latin America (LATAM)", "Brazil, Mexico, Chile, Peru..."),
+            ("Eastern Europe & Balkans", "🏰", "Eastern Europe & Balkans", "Poland, Romania, Serbia..."),
+            ("Central Asia & CIS", "🏔️", "Central Asia & CIS", "Uzbekistan, Kazakhstan..."),
+            ("South Asia & Indian Ocean", "🌊", "South Asia & Neighbours", "Bangladesh, Sri Lanka, Nepal...")
+        ]
+
+        for idx, (macro_key, icon, title, subtext) in enumerate(card_defs):
+            r = idx // 4
+            c = idx % 4
+            is_active = (self.active_region_exp_card == macro_key)
+            bg = "#1f3a5c" if is_active else "#22272e"
+            border = "#58a6ff" if is_active else "#30363d"
+
+            card = ctk.CTkFrame(
+                self.region_exp_cards_frame,
+                fg_color=bg,
+                border_color=border,
+                border_width=2 if is_active else 1,
+                corner_radius=6,
+                cursor="hand2"
+            )
+            card.grid(row=r, column=c, padx=4, pady=3, sticky="nsew")
+
+            lbl_title = ctk.CTkLabel(
+                card,
+                text=f"{icon} {title}",
+                font=("Arial", 11, "bold"),
+                text_color="#ffffff",
+                anchor="w"
+            )
+            lbl_title.pack(fill="x", padx=8, pady=(5, 0))
+
+            lbl_count = ctk.CTkLabel(
+                card,
+                text="0 Markets",
+                font=("Arial", 10, "bold"),
+                text_color="#2ecc71",
+                anchor="w"
+            )
+            lbl_count.pack(fill="x", padx=8, pady=(1, 0))
+
+            lbl_sub = ctk.CTkLabel(
+                card,
+                text=subtext,
+                font=("Arial", 9),
+                text_color="#8b949e",
+                anchor="w"
+            )
+            lbl_sub.pack(fill="x", padx=8, pady=(0, 5))
+
+            for w in (card, lbl_title, lbl_count, lbl_sub):
+                w.bind("<Button-1>", lambda e, k=macro_key: self.on_region_explorer_card_clicked(k))
+
+            self.region_exp_cards[macro_key] = {
+                "frame": card,
+                "lbl_count": lbl_count,
+                "lbl_sub": lbl_sub
+            }
+
+    def on_region_explorer_card_clicked(self, macro_key):
+        """Filters the Region Explorer table when a macro-region card is clicked."""
+        self.active_region_exp_card = macro_key
+        if macro_key in self.macro_region_options:
+            self.region_exp_macro_var.set(macro_key)
+
+        for k, meta in self.region_exp_cards.items():
+            is_active = (k == macro_key)
+            meta["frame"].configure(
+                fg_color="#1f3a5c" if is_active else "#22272e",
+                border_color="#58a6ff" if is_active else "#30363d",
+                border_width=2 if is_active else 1
+            )
+        self.load_regions_matrix()
+
+    def on_region_explorer_filter_changed(self, *args):
+        """Synchronizes dropdown changes with card selection and reloads matrix."""
+        macro = self.region_exp_macro_var.get()
+        if macro != self.active_region_exp_card:
+            self.active_region_exp_card = macro
+            for k, meta in self.region_exp_cards.items():
+                is_active = (k == macro)
+                meta["frame"].configure(
+                    fg_color="#1f3a5c" if is_active else "#22272e",
+                    border_color="#58a6ff" if is_active else "#30363d",
+                    border_width=2 if is_active else 1
+                )
+        self.load_regions_matrix()
+
+    def ensure_regions_matrix_exists(self):
+        """Pre-seeds Regions_Matrix.xlsx with emerging global markets & opportunistic niches/products."""
+        matrix_file = "Regions_Matrix.xlsx"
+        if not os.path.exists(matrix_file):
+            try:
+                import pandas as pd
+                from datetime import datetime
+                today_str = datetime.now().strftime("%Y-%m-%d")
+                baseline = [
+                    {
+                        "Country / Region": "Brazil",
+                        "Region Code": "br-pt",
+                        "Macro Region": "Latin America (LATAM)",
+                        "Opportunity Rating": "⭐⭐⭐⭐⭐ Very High (9.4/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Automotive & Car Parts / Auto Components; Power Distribution & Protection Relays; Batteries, Solar Energy & Renewable Scrap",
+                        "Opportunistic Products": "Ceramic Brake Pads & Rotors; Numerical Protection Relays; TOPCon Bifacial Solar PV Modules (550W)",
+                        "Market Growth & Demand Drivers": "Largest LATAM industrial & aftermarket auto hub; grid modernization & utility-scale solar investments.",
+                        "FTA / Trade / Tariff Advantage": "India-Mercosur PTA tariff preferences on select industrial components & auto parts.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Mexico",
+                        "Region Code": "mx-es",
+                        "Macro Region": "Latin America (LATAM)",
+                        "Opportunity Rating": "⭐⭐⭐⭐⭐ Very High (9.5/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Automotive & Car Parts / Auto Components; Printed Circuit Boards (PCB) & PCBA; Electrical & Electronic Components",
+                        "Opportunistic Products": "Automotive Wiring Harnesses & Engine Sensors; Multi-Layer Rigid FR4 PCBs (4-16L); Illuminated Rocker Power Switches",
+                        "Market Growth & Demand Drivers": "Massive USMCA nearshoring manufacturing boom driving demand for tier-2 electronics & auto sub-assemblies.",
+                        "FTA / Trade / Tariff Advantage": "Competitive Indian China+1 BOM pricing serving Mexican OEM assembly plants.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Kenya",
+                        "Region Code": "ke-en",
+                        "Macro Region": "Africa (East, West & South)",
+                        "Opportunity Rating": "⭐⭐⭐⭐⭐ Very High (9.2/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Batteries, Solar Energy & Renewable Scrap; HVAC, Fans, Pumps & Actuators; Industrial Generators",
+                        "Opportunistic Products": "LiFePO4 Energy Storage Battery Packs (48V); Stainless Steel Submersible Borehole Pumps; Silent Diesel Generator Sets (25-250kVA)",
+                        "Market Growth & Demand Drivers": "East African commercial gateway; rapid off-grid solar microgrids, agro-irrigation pumps, and telecom backup power.",
+                        "FTA / Trade / Tariff Advantage": "Zero/low duty on renewable solar equipment & strong Indian diaspora trade corridors via Mombasa port.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Nigeria",
+                        "Region Code": "ng-en",
+                        "Macro Region": "Africa (East, West & South)",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.9/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Industrial Generators; Wires & Cables; Power Distribution & Protection Relays",
+                        "Opportunistic Products": "Containerized Diesel Generator Sets (100-500kVA); Armored XLPE Power Cables (11kV-33kV); Substation Control & Relay Panels",
+                        "Market Growth & Demand Drivers": "West Africa's largest economy with acute captive power generation, mini-grid, and industrial cable replacement demand.",
+                        "FTA / Trade / Tariff Advantage": "ECOWAS regional hub; Indian genset & switchgear brands enjoy dominant service reputation.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Egypt",
+                        "Region Code": "eg-ar",
+                        "Macro Region": "Middle East & GCC",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.8/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Wires & Cables; LED Lighting & Lighting Controls; Building Materials & Wooden Panels",
+                        "Opportunistic Products": "Armored Medium Voltage XLPE Cables; Industrial High-Bay LED Luminaires; Commercial Marine Grade Plywood (IS 710)",
+                        "Market Growth & Demand Drivers": "New Administrative Capital, Suez Canal Industrial Zone, and national smart streetlighting infrastructure.",
+                        "FTA / Trade / Tariff Advantage": "Strategic gateway to COMESA & EU-Med trade blocs; rising Indian-Egyptian bilateral investment.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Morocco",
+                        "Region Code": "ma-fr",
+                        "Macro Region": "Africa (East, West & South)",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.7/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Electric Vehicles & EV Infrastructure; Automotive & Car Parts / Auto Components; Printed Circuit Boards (PCB) & PCBA",
+                        "Opportunistic Products": "Type 2 EV Charging Cables (22kW); Hydraulic Suspension Shock Absorbers; Metal Core Aluminum MCPCBs",
+                        "Market Growth & Demand Drivers": "North Africa's premier EV & automotive export hub supplying Europe (Renault/Stellantis ecosystems).",
+                        "FTA / Trade / Tariff Advantage": "Duty-free EU-Morocco association access creating strong tier-2/3 component sourcing demand from India.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Uzbekistan",
+                        "Region Code": "uz-ru",
+                        "Macro Region": "Central Asia & CIS",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.6/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Power Distribution & Protection Relays; Sensors & Testing; HVAC, Fans, Pumps & Actuators",
+                        "Opportunistic Products": "Transformer Turns Ratio & Winding Resistance Test Benches; Numerical Feeder Relays; Submersible Borehole Pumps",
+                        "Market Growth & Demand Drivers": "Fastest-growing Central Asian economy modernizing power substations, textile factories, and agricultural pumping.",
+                        "FTA / Trade / Tariff Advantage": "INSTC corridor connectivity & strong bilateral India-Uzbekistan trade promotion.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Chile",
+                        "Region Code": "cl-es",
+                        "Macro Region": "Latin America (LATAM)",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.7/10)",
+                        "Trade Flow": "Two-Way Trade",
+                        "Opportunistic Niches": "Batteries, Solar Energy & Renewable Scrap; Electric Vehicles & EV Infrastructure; Sensors & Testing",
+                        "Opportunistic Products": "Dual-Gun DC Fast EV Chargers (60-180kW); TOPCon Solar PV Modules; LiFePO4 ESS Battery Packs",
+                        "Market Growth & Demand Drivers": "Atacama solar boom, mining electrification, and LATAM's fastest electric bus/fleet adoption.",
+                        "FTA / Trade / Tariff Advantage": "India-Chile PTA (expanded preferential tariff lines for electrical & engineering goods).",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Bangladesh",
+                        "Region Code": "bd-en",
+                        "Macro Region": "South Asia & Indian Ocean",
+                        "Opportunity Rating": "⭐⭐⭐⭐⭐ Very High (9.1/10)",
+                        "Trade Flow": "Export from India",
+                        "Opportunistic Niches": "Power Distribution & Protection Relays; Wires & Cables; Commercial Appliances",
+                        "Opportunistic Products": "Substation Control & Relay Panels; Copper Winding & XLPE Power Cables; Commercial Floor Scrubber Dryers",
+                        "Market Growth & Demand Drivers": "Rapid garment factory automation, industrial park power distribution, and urban commercial expansion.",
+                        "FTA / Trade / Tariff Advantage": "SAFTA preferential duties + direct overland/rail freight reducing lead times to <7 days.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    },
+                    {
+                        "Country / Region": "Kazakhstan",
+                        "Region Code": "kz-ru",
+                        "Macro Region": "Central Asia & CIS",
+                        "Opportunity Rating": "⭐⭐⭐⭐ High (8.5/10)",
+                        "Trade Flow": "Two-Way Trade",
+                        "Opportunistic Niches": "Industrial Generators; Power Distribution & Protection Relays; Automotive & Car Parts / Auto Components",
+                        "Opportunistic Products": "Silent Containerized Diesel Gensets; High-Voltage VCB Switchgear Panels; Aluminum Brazed Car Radiators",
+                        "Market Growth & Demand Drivers": "Oil, gas, and mining infrastructure expansion alongside replacement of legacy Russian/European industrial equipment.",
+                        "FTA / Trade / Tariff Advantage": "Eurasian transit hub with high demand for non-sanctioned Indian engineering & electrical spares.",
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    }
+                ]
+                pd.DataFrame(baseline).to_excel(matrix_file, index=False)
+                self.logger.info(f"Initialized {matrix_file} with {len(baseline)} emerging markets.")
+            except Exception as e:
+                self.logger.error(f"Failed to initialize {matrix_file}: {e}")
+
+    def load_regions_matrix(self):
+        """Loads and filters Regions_Matrix.xlsx into self.region_exp_tree and updates macro-region card counts."""
+        import pandas as pd
+        matrix_file = "Regions_Matrix.xlsx"
+        if not os.path.exists(matrix_file):
+            return
+
+        try:
+            df = pd.read_excel(matrix_file)
+            self.region_exp_tree.delete(*self.region_exp_tree.get_children())
+
+            col_macro = "Macro Region" if "Macro Region" in df.columns else "macro_region"
+            col_flow = "Trade Flow" if "Trade Flow" in df.columns else "trade_flow"
+            col_rating = "Opportunity Rating" if "Opportunity Rating" in df.columns else "opportunity_rating"
+
+            # Update card counts before filtering
+            total_count = len(df)
+            added_count = 0
+            if "Added to App" in df.columns:
+                added_count = int(df["Added to App"].astype(str).str.contains("Yes", case=False, na=False).sum())
+
+            if hasattr(self, "region_exp_cards"):
+                for k, meta in self.region_exp_cards.items():
+                    if k == "All Emerging Markets":
+                        cnt = total_count
+                    else:
+                        macro_token = k.split(" (")[0].strip().lower()
+                        cnt = int(df[col_macro].astype(str).str.lower().str.contains(macro_token, na=False).sum()) if col_macro in df.columns else 0
+                    meta["lbl_count"].configure(text=f"{cnt} Market{'s' if cnt != 1 else ''}")
+
+            if hasattr(self, "lbl_region_exp_summary"):
+                self.lbl_region_exp_summary.configure(
+                    text=f"{total_count} Emerging Markets Tracked | {added_count} Imported to App"
+                )
+
+            # Filter dataframe
+            df_filtered = df.copy()
+            active_macro = getattr(self, "active_region_exp_card", "All Emerging Markets")
+            if active_macro != "All Emerging Markets" and col_macro in df_filtered.columns:
+                macro_token = active_macro.split(" (")[0].strip().lower()
+                df_filtered = df_filtered[df_filtered[col_macro].astype(str).str.lower().str.contains(macro_token, na=False)]
+
+            sel_flow = self.region_exp_flow_var.get() if hasattr(self, "region_exp_flow_var") else "All Flows"
+            if sel_flow != "All Flows" and col_flow in df_filtered.columns:
+                df_filtered = df_filtered[df_filtered[col_flow].astype(str).str.lower().str.contains(sel_flow.lower(), na=False)]
+
+            sel_rating = self.region_exp_rating_var.get() if hasattr(self, "region_exp_rating_var") else "All Ratings"
+            if sel_rating != "All Ratings" and col_rating in df_filtered.columns:
+                r_key = sel_rating.split(" ", 1)[-1].strip().lower()
+                df_filtered = df_filtered[df_filtered[col_rating].astype(str).str.lower().str.contains(r_key, na=False)]
+
+            cols = list(df_filtered.columns)
+            self.region_exp_tree["columns"] = cols
+            for col in cols:
+                self.region_exp_tree.heading(col, text=col, command=lambda _c=col: self.sort_tree_column(self.region_exp_tree, _c, False))
+                if col == "Country / Region":
+                    self.region_exp_tree.column(col, width=130, minwidth=100)
+                elif col == "Region Code":
+                    self.region_exp_tree.column(col, width=85, minwidth=70, anchor="center")
+                elif col == "Macro Region":
+                    self.region_exp_tree.column(col, width=165, minwidth=120)
+                elif col == "Opportunity Rating":
+                    self.region_exp_tree.column(col, width=165, minwidth=130)
+                elif col == "Trade Flow":
+                    self.region_exp_tree.column(col, width=120, minwidth=95, anchor="center")
+                elif col == "Opportunistic Niches":
+                    self.region_exp_tree.column(col, width=260, minwidth=180)
+                elif col == "Opportunistic Products":
+                    self.region_exp_tree.column(col, width=260, minwidth=180)
+                elif col in ["Market Growth & Demand Drivers", "FTA / Trade / Tariff Advantage"]:
+                    self.region_exp_tree.column(col, width=250, minwidth=160)
+                elif col == "Added to App":
+                    self.region_exp_tree.column(col, width=155, minwidth=110, anchor="center")
+                elif col == "Date Analyzed":
+                    self.region_exp_tree.column(col, width=95, minwidth=80, anchor="center")
+                else:
+                    self.region_exp_tree.column(col, width=140, minwidth=100)
+
+            for _, row in df_filtered.iterrows():
+                vals = [str(v) if pd.notna(v) else "" for v in row.tolist()]
+                self.region_exp_tree.insert("", "end", values=vals)
+
+        except Exception as e:
+            self.logger.error(f"Failed to load Regions_Matrix.xlsx: {e}")
+
+    def start_region_exploration_search(self):
+        """Initiates AI emerging market exploration in a background thread."""
+        import threading
+        macro = self.region_exp_macro_var.get()
+        flow = self.region_exp_flow_var.get()
+        keyword = self.region_exp_keyword_entry.get().strip()
+
+        self.btn_region_explore.configure(state="disabled")
+        self.lbl_region_exp_status.configure(
+            text=f"⏳ Discovering emerging markets in {macro} via Gemini...",
+            text_color="#f39c12"
+        )
+
+        threading.Thread(
+            target=self.region_exploration_search_thread,
+            args=(macro, flow, keyword),
+            daemon=True
+        ).start()
+
+    def region_exploration_search_thread(self, macro_region, trade_flow, keyword):
+        """Background thread calling Gemini to discover emerging global markets and opportunistic niches/products."""
+        from pydantic import BaseModel, Field
+        from typing import List
+        from datetime import datetime
+        import pandas as pd
+
+        class EmergingRegionOpportunity(BaseModel):
+            country_name: str = Field(description="Emerging country name, e.g. 'Brazil', 'Vietnam', 'Kenya', 'Poland', 'Colombia'")
+            region_code: str = Field(description="2-letter country + language search code, e.g. 'br-pt', 'vn-en', 'ke-en', 'pl-pl', 'co-es'")
+            macro_region: str = Field(description="Macro region category, e.g. 'Latin America (LATAM)', 'Southeast Asia (ASEAN)', 'Africa (East, West & South)', 'Middle East & GCC', 'Eastern Europe & Balkans', 'Central Asia & CIS', 'South Asia & Indian Ocean'")
+            opportunity_rating: str = Field(description="Rating e.g. '⭐⭐⭐⭐⭐ Very High (9.3/10)', '⭐⭐⭐⭐ High (8.7/10)', '⭐⭐⭐ Moderate (7.8/10)'")
+            trade_flow: str = Field(description="Primary flow: 'Export from India', 'Two-Way Trade', or 'Import to India'")
+            opportunistic_niches: str = Field(description="1 to 3 opportunistic niche titles separated by '; ', matching core industrial niches where applicable")
+            opportunistic_products: str = Field(description="2 to 3 concrete industrial products with strong demand separated by '; '")
+            market_demand_drivers: str = Field(description="Concise 1-2 sentence explanation of emerging market growth and demand drivers")
+            fta_tariff_advantage: str = Field(description="Trade agreement, CEPA/PTA, tariff or logistics corridor advantage for India")
+
+        class EmergingRegionListResponse(BaseModel):
+            regions: List[EmergingRegionOpportunity]
+
+        try:
+            existing_countries = [r.split(" (")[0].strip() for r in self.country_regions]
+            flow_instruction = "Both Exports from India and Strategic Imports" if trade_flow == "All Flows" else trade_flow
+
+            prompt = f"""You are an international trade expansion strategist for an Indian B2B industrial import-export enterprise.
+Discover high-growth EMERGING MARKETS around the world that present strong opportunistic trade potential for India.
+
+Target Macro Region: {macro_region}
+Trade Flow Focus: {flow_instruction}
+Optional Thematic Keyword / Focus: {keyword or 'None (Discover top high-growth emerging industrial markets)'}
+
+Currently tracked countries in app: {', '.join(existing_countries[:25])}
+(Prioritize discovering NEW emerging markets not yet heavily saturated, or high-growth emerging corridors like Vietnam, Indonesia, Brazil, Mexico, Kenya, Nigeria, Morocco, Egypt, Chile, Colombia, Peru, Uzbekistan, Kazakhstan, Poland, Romania, Turkey, Thailand, Philippines, Bangladesh, Tanzania, Ethiopia, etc.)
+
+Map opportunities to our 14 core industrial niches where relevant:
+1. Electrical & Electronic Components
+2. Wires & Cables
+3. Power Distribution & Protection Relays
+4. HVAC, Fans, Pumps & Actuators
+5. Batteries, Solar Energy & Renewable Scrap
+6. Industrial Generators
+7. LED Lighting & Lighting Controls
+8. Commercial Appliances
+9. Sensors & Testing
+10. Electric Vehicles & EV Infrastructure
+11. Printed Circuit Boards (PCB) & PCBA
+12. Building Materials & Wooden Panels
+13. Automotive & Car Parts / Auto Components
+14. Miscellaneous & Other Industrial Products
+
+Provide 5 to 8 distinct emerging country opportunities with concrete, actionable industrial products and clean niche titles (separated by '; ')."""
+
+            response = generate_with_fallback(
+                prompt=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=EmergingRegionListResponse,
+                    temperature=0.25
+                ),
+                logger=self.logger
+            )
+
+            new_regions = []
+            if hasattr(response, 'parsed') and response.parsed and hasattr(response.parsed, 'regions'):
+                for item in response.parsed.regions:
+                    new_regions.append(item.model_dump())
+            elif response and response.text:
+                import json
+                cleaned = response.text.strip()
+                if cleaned.startswith("```json"):
+                    cleaned = cleaned[7:]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                data = json.loads(cleaned.strip())
+                if isinstance(data, dict) and "regions" in data:
+                    new_regions = data["regions"]
+                elif isinstance(data, list):
+                    new_regions = data
+
+            matrix_file = "Regions_Matrix.xlsx"
+            self.ensure_regions_matrix_exists()
+            df_existing = pd.read_excel(matrix_file)
+
+            existing_keys = set()
+            for _, r in df_existing.iterrows():
+                c_val = str(r.get("Country / Region", "")).strip().lower()
+                n_val = str(r.get("Opportunistic Niches", "")).strip().lower()
+                if c_val:
+                    existing_keys.add((c_val, n_val))
+
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            rows_to_add = []
+            added_count = 0
+
+            for reg in new_regions:
+                c_name = str(reg.get("country_name", "")).strip()
+                if not c_name:
+                    continue
+                opp_niches = str(reg.get("opportunistic_niches", "")).strip()
+                key = (c_name.lower(), opp_niches.lower())
+                if key not in existing_keys:
+                    existing_keys.add(key)
+                    rows_to_add.append({
+                        "Country / Region": c_name,
+                        "Region Code": str(reg.get("region_code", "")).strip().lower(),
+                        "Macro Region": str(reg.get("macro_region", macro_region)).strip(),
+                        "Opportunity Rating": str(reg.get("opportunity_rating", "⭐⭐⭐⭐ High (8.6/10)")).strip(),
+                        "Trade Flow": str(reg.get("trade_flow", trade_flow if trade_flow != "All Flows" else "Export from India")).strip(),
+                        "Opportunistic Niches": opp_niches,
+                        "Opportunistic Products": str(reg.get("opportunistic_products", "")).strip(),
+                        "Market Growth & Demand Drivers": str(reg.get("market_demand_drivers", "")).strip(),
+                        "FTA / Trade / Tariff Advantage": str(reg.get("fta_tariff_advantage", "")).strip(),
+                        "Added to App": "No",
+                        "Date Analyzed": today_str
+                    })
+                    added_count += 1
+
+            if rows_to_add:
+                df_combined = pd.concat([df_existing, pd.DataFrame(rows_to_add)], ignore_index=True)
+                df_combined.to_excel(matrix_file, index=False)
+                self.logger.info(f"Appended {added_count} emerging market opportunities to {matrix_file}.")
+
+            self.ui_queue.put((self.on_region_search_completed, (added_count, macro_region)))
+
+        except Exception as e:
+            self.logger.error(f"Region exploration search failed: {e}")
+            self.ui_queue.put((self.on_region_search_failed, (str(e), macro_region)))
+
+    def on_region_search_completed(self, added_count, macro_region):
+        """Called on main thread when emerging market exploration finishes."""
+        self.btn_region_explore.configure(state="normal")
+        if added_count > 0:
+            self.lbl_region_exp_status.configure(
+                text=f"✅ Discovered {added_count} emerging markets in {macro_region}!",
+                text_color="#2ecc71"
+            )
+        else:
+            self.lbl_region_exp_status.configure(
+                text="ℹ️ Discovered markets already exist in matrix.",
+                text_color="#3498db"
+            )
+        self.load_regions_matrix()
+
+    def on_region_search_failed(self, err_msg, macro_region):
+        """Called on main thread when emerging market exploration encounters an error."""
+        self.btn_region_explore.configure(state="normal")
+        self.lbl_region_exp_status.configure(
+            text=f"❌ Error: {err_msg[:45]}...",
+            text_color="#e74c3c"
+        )
+
+    def _get_selected_region_data(self):
+        """Returns dict of the currently selected row in self.region_exp_tree, or None."""
+        import tkinter.messagebox as messagebox
+        sel = self.region_exp_tree.selection()
+        if not sel:
+            messagebox.showinfo("Select Region", "Please select an emerging market row from the table first.")
+            return None
+        vals = self.region_exp_tree.item(sel[0])["values"]
+        cols = list(self.region_exp_tree["columns"])
+        return dict(zip(cols, vals))
+
+    def _add_region_niches_to_matrix(self, data: dict) -> int:
+        """Parses opportunistic niches from a Region Explorer row and adds them to Niches_Matrix.xlsx."""
+        import pandas as pd
+        from datetime import datetime
+
+        c_name = str(data.get("Country / Region", "")).strip()
+        raw_niches = str(data.get("Opportunistic Niches", "")).strip()
+        if not c_name or not raw_niches:
+            return 0
+
+        niche_parts = [p.strip() for p in raw_niches.split(";") if p.strip()]
+        if not niche_parts:
+            return 0
+
+        matrix_file = "Niches_Matrix.xlsx"
+        self.ensure_niches_matrix_exists()
+        df_existing = pd.read_excel(matrix_file)
+
+        existing_keys = set()
+        for _, r in df_existing.iterrows():
+            raw_c = str(r.get("Niche Code", "")).strip() if pd.notna(r.get("Niche Code")) else ""
+            raw_t = str(r.get("Niche Title", "")).strip() if pd.notna(r.get("Niche Title")) else ""
+            _, std_t = self.standardize_niche_record(raw_c, raw_t)
+            reg_val = str(r.get("Target Region", "")).strip().lower()
+            if std_t:
+                existing_keys.add((std_t.lower(), reg_val))
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        rows_to_add = []
+        for n_raw in niche_parts:
+            std_code, std_title = self.standardize_niche_record("", n_raw)
+            key = (std_title.lower(), c_name.lower())
+            if key not in existing_keys:
+                existing_keys.add(key)
+                rows_to_add.append({
+                    "Niche Code": std_code,
+                    "Niche Title": std_title,
+                    "Target Region": c_name,
+                    "Potential Rating": str(data.get("Opportunity Rating", "⭐⭐⭐⭐ High (8.5/10)")).strip(),
+                    "Trade Flow": str(data.get("Trade Flow", "Export from India")).strip(),
+                    "Key Sub-Products": str(data.get("Opportunistic Products", "")).strip(),
+                    "Indian Sourcing Hubs": "Gujarat, Maharashtra, Tamil Nadu, Bangalore",
+                    "Market Demand Drivers & Rationale": str(data.get("Market Growth & Demand Drivers", "")).strip(),
+                    "Tariff / FTA / Scheme Advantage": str(data.get("FTA / Trade / Tariff Advantage", "")).strip(),
+                    "Date Analyzed": today_str
+                })
+
+        if rows_to_add:
+            df_combined = pd.concat([df_existing, pd.DataFrame(rows_to_add)], ignore_index=True)
+            df_combined.to_excel(matrix_file, index=False)
+            self.load_niches_matrix()
+            self.logger.info(f"Added {len(rows_to_add)} niche entries for {c_name} into {matrix_file}.")
+        return len(rows_to_add)
+
+    def _add_region_products_to_matrix(self, data: dict) -> int:
+        """Parses opportunistic products from a Region Explorer row and adds them to Products_Matrix.xlsx."""
+        import pandas as pd
+        from datetime import datetime
+
+        c_name = str(data.get("Country / Region", "")).strip()
+        raw_prods = str(data.get("Opportunistic Products", "")).strip()
+        raw_niches = str(data.get("Opportunistic Niches", "")).strip()
+        if not c_name or not raw_prods:
+            return 0
+
+        prod_parts = [p.strip() for p in raw_prods.split(";") if p.strip()]
+        if not prod_parts:
+            return 0
+
+        # Resolve fallback niche key from row's first niche
+        fallback_niche_key = "Miscellaneous Niche"
+        if raw_niches:
+            first_n = raw_niches.split(";")[0].strip()
+            std_c, std_t = self.standardize_niche_record("", first_n)
+            for item in NICHES_METADATA:
+                if item["code"] == std_c or item["title"].lower() == std_t.lower():
+                    fallback_niche_key = item["key"]
+                    break
+
+        matrix_file = "Products_Matrix.xlsx"
+        self.ensure_products_matrix_exists()
+        df_existing = pd.read_excel(matrix_file)
+
+        existing_keys = set()
+        for _, r in df_existing.iterrows():
+            p_val = str(r.get("Product Name", "")).strip().lower()
+            t_val = str(r.get("Target Region", "")).strip().lower()
+            if p_val:
+                existing_keys.add((p_val, t_val))
+
+        trade_flow = str(data.get("Trade Flow", "Export from India")).strip()
+        is_import = ("import to india" in trade_flow.lower())
+        sup_type = "Foreign Supplier" if is_import else "Indian Supplier (Supply from India)"
+        sup_country = c_name if is_import else "India"
+        rating_str = str(data.get("Opportunity Rating", "")).lower()
+        exp_potential = "Very High" if "very high" in rating_str else "High"
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        rows_to_add = []
+        for p_name in prod_parts:
+            key = (p_name.lower(), c_name.lower())
+            if key not in existing_keys:
+                existing_keys.add(key)
+                classified = classify_product_niche(p_name, raw_niches, "")
+                if classified == "Miscellaneous Niche" and fallback_niche_key != "Miscellaneous Niche":
+                    classified = fallback_niche_key
+                rows_to_add.append({
+                    "Product Name": p_name,
+                    "Niche": classified,
+                    "Target Region": c_name,
+                    "Supplier Type": sup_type,
+                    "Supplier Country": sup_country,
+                    "HS Code": "",
+                    "Key Specifications": f"Opportunistic emerging market product for {c_name}. {data.get('Market Growth & Demand Drivers', '')}",
+                    "Export Potential": exp_potential,
+                    "Indian Manufacturing Hubs": "Gujarat, Maharashtra, Tamil Nadu, Delhi NCR",
+                    "Foreign Competitors / Notes": str(data.get("FTA / Trade / Tariff Advantage", "")).strip(),
+                    "Source Reference": f"Region Explorer ({data.get('Macro Region', 'Emerging Market')})",
+                    "Date Added": today_str
+                })
+
+        if rows_to_add:
+            df_combined = pd.concat([df_existing, pd.DataFrame(rows_to_add)], ignore_index=True)
+            df_combined.to_excel(matrix_file, index=False)
+            self.load_products_matrix()
+            self.logger.info(f"Added {len(rows_to_add)} product entries for {c_name} into {matrix_file}.")
+        return len(rows_to_add)
+
+    def _mark_region_added_status(self, data: dict, tags: list[str]):
+        """Updates the 'Added to App' column in Regions_Matrix.xlsx for the selected region."""
+        import pandas as pd
+        matrix_file = "Regions_Matrix.xlsx"
+        if not os.path.exists(matrix_file):
+            return
+        try:
+            df = pd.read_excel(matrix_file)
+            c_name = str(data.get("Country / Region", "")).strip()
+            n_str = str(data.get("Opportunistic Niches", "")).strip()
+            mask = (df["Country / Region"].astype(str).str.strip() == c_name)
+            if "Opportunistic Niches" in df.columns and n_str:
+                mask = mask & (df["Opportunistic Niches"].astype(str).str.strip() == n_str)
+
+            if "Added to App" not in df.columns:
+                df["Added to App"] = "No"
+
+            for idx in df[mask].index:
+                prev = str(df.at[idx, "Added to App"]).strip()
+                existing_tags = set()
+                if "Yes" in prev and "(" in prev and ")" in prev:
+                    inner = prev.split("(", 1)[1].rsplit(")", 1)[0]
+                    existing_tags = {t.strip() for t in inner.split(",") if t.strip()}
+                existing_tags.update(tags)
+                ordered = [t for t in ["Country", "Niche", "Product"] if t in existing_tags]
+                df.at[idx, "Added to App"] = f"✅ Yes ({', '.join(ordered)})"
+
+            df.to_excel(matrix_file, index=False)
+            self.load_regions_matrix()
+        except Exception as e:
+            self.logger.warning(f"Could not update Added to App status: {e}")
+
+    def add_selected_region_to_all(self):
+        """Adds the selected emerging region to Countries dropdowns, Niches_Matrix.xlsx, and Products_Matrix.xlsx."""
+        import tkinter.messagebox as messagebox
+        data = self._get_selected_region_data()
+        if not data:
+            return
+
+        c_name = str(data.get("Country / Region", "")).strip()
+        r_code = str(data.get("Region Code", "")).strip()
+
+        c_added, formatted_c = self.add_country_to_app(c_name, r_code)
+        n_added = self._add_region_niches_to_matrix(data)
+        p_added = self._add_region_products_to_matrix(data)
+        self._mark_region_added_status(data, ["Country", "Niche", "Product"])
+
+        c_msg = f"Added '{formatted_c}' to Countries dropdowns" if c_added else f"'{formatted_c}' already in Countries dropdowns"
+        self.lbl_region_exp_status.configure(
+            text=f"✅ Imported {c_name}: Country, {n_added} niche(s), {p_added} product(s)!",
+            text_color="#2ecc71"
+        )
+        messagebox.showinfo(
+            "Added to Countries, Niches & Products",
+            f"Successfully processed '{c_name}':\n\n"
+            f"• Countries: {c_msg}\n"
+            f"• Niches_Matrix.xlsx: {n_added} new niche entry(s) added\n"
+            f"• Products_Matrix.xlsx: {p_added} new product(s) added"
+        )
+
+    def add_selected_region_country_only(self):
+        """Adds only the selected emerging country to the app's countries dropdowns."""
+        import tkinter.messagebox as messagebox
+        data = self._get_selected_region_data()
+        if not data:
+            return
+        c_name = str(data.get("Country / Region", "")).strip()
+        r_code = str(data.get("Region Code", "")).strip()
+        c_added, formatted_c = self.add_country_to_app(c_name, r_code)
+        self._mark_region_added_status(data, ["Country"])
+        if c_added:
+            messagebox.showinfo("Country Added", f"Added '{formatted_c}' to all Countries/Regions dropdowns!")
+        else:
+            messagebox.showinfo("Country Exists", f"'{formatted_c}' is already available in Countries dropdowns.")
+
+    def add_selected_region_niches_only(self):
+        """Adds the selected region's opportunistic niches to Niches_Matrix.xlsx."""
+        import tkinter.messagebox as messagebox
+        data = self._get_selected_region_data()
+        if not data:
+            return
+        c_name = str(data.get("Country / Region", "")).strip()
+        n_added = self._add_region_niches_to_matrix(data)
+        self._mark_region_added_status(data, ["Niche"])
+        messagebox.showinfo("Niches Updated", f"Added {n_added} new niche entry(s) for '{c_name}' to Niches_Matrix.xlsx.")
+
+    def add_selected_region_products_only(self):
+        """Adds the selected region's opportunistic products to Products_Matrix.xlsx."""
+        import tkinter.messagebox as messagebox
+        data = self._get_selected_region_data()
+        if not data:
+            return
+        c_name = str(data.get("Country / Region", "")).strip()
+        p_added = self._add_region_products_to_matrix(data)
+        self._mark_region_added_status(data, ["Product"])
+        messagebox.showinfo("Products Updated", f"Added {p_added} new product(s) for '{c_name}' to Products_Matrix.xlsx.")
+
+    def pivot_selected_region_to_buyers(self):
+        """Adds the country if needed, then pivots to URL Discovery configured for finding buyers in that emerging market."""
+        data = self._get_selected_region_data()
+        if not data:
+            return
+        c_name = str(data.get("Country / Region", "")).strip()
+        r_code = str(data.get("Region Code", "")).strip()
+        _, formatted_c = self.add_country_to_app(c_name, r_code)
+
+        raw_prods = str(data.get("Opportunistic Products", "")).strip()
+        first_prod = raw_prods.split(";")[0].strip() if raw_prods else str(data.get("Opportunistic Niches", "")).split(";")[0].strip()
+
+        self.strategy_var.set("Buyers")
+        self.on_strategy_change("Buyers")
+        self.region_var.set(formatted_c)
+
+        search_query = f"{first_prod} distributors {c_name}"
+        buyer_queries = [
+            search_query,
+            f"{first_prod} importers {c_name}",
+            f"{first_prod} wholesale buyers {c_name}"
+        ]
+        self.query_entry.delete("0.0", "end")
+        self.query_entry.insert("0.0", search_query)
+        self.populate_suggested_queries(buyer_queries)
+        self.select_suggested_query(search_query)
+
+        self.tabview.set("URL Discovery")
+        self.lbl_disc_status.configure(
+            text=f"Loaded emerging market buyer query for '{first_prod}' ({c_name}).",
+            text_color="#2ecc71"
+        )
+        self.logger.info(f"Pivoted emerging region '{formatted_c}' to URL Discovery Buyers.")
+
+    def copy_selected_region_details(self):
+        """Copies selected emerging market details to clipboard."""
+        import pandas as pd
+        data = self._get_selected_region_data()
+        if not data:
+            return
+        lines = [f"{k}: {v}" for k, v in data.items() if pd.notna(v)]
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(lines))
+        self.lbl_region_exp_status.configure(
+            text="📋 Copied emerging market details to clipboard!",
+            text_color="#2ecc71"
+        )
+        self.tab_region_explorer.after(2500, lambda: self.lbl_region_exp_status.configure(text=""))
 
     def setup_wh_db_tab(self):
         self.wh_tree = self.create_database_tab_ui(

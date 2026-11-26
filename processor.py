@@ -139,6 +139,12 @@ def clean_matrix(output_file: str, logger: logging.Logger):
                 if pd.isna(row.get(col_name)) or not nname or nname in ['unknown', 'none', 'nan']:
                     remove = True
                     reason = 'No niche title or code'
+            elif 'Country / Region' in row or 'country_name' in row:
+                col_name = 'Country / Region' if 'Country / Region' in row else 'country_name'
+                cname = str(row.get(col_name, '')).strip().lower()
+                if pd.isna(row.get(col_name)) or not cname or cname in ['unknown', 'none', 'nan']:
+                    remove = True
+                    reason = 'No country or region name'
             elif ('company_name' not in row) or (pd.isna(row['company_name'])) or (str(row['company_name']).strip().lower() in ['unknown', 'none', 'nan']):
                 has_email = ('contact_emails' in row and pd.notna(row['contact_emails']) and str(row['contact_emails']).strip() and str(row['contact_emails']).strip().lower() not in ['[]', 'none', 'nan'])
                 has_phone = ('phone_numbers' in row and pd.notna(row['phone_numbers']) and str(row['phone_numbers']).strip() and str(row['phone_numbers']).strip().lower() not in ['[]', 'none', 'nan'])
@@ -198,6 +204,18 @@ def clean_matrix(output_file: str, logger: logging.Logger):
                                 reason = f"Duplicate niche entry ('{row.get(col_t)}' - {row.get(col_r)})"
                             else:
                                 seen_entities.add(ent_key)
+                    elif 'Country / Region' in row or 'country_name' in row:
+                        col_c = 'Country / Region' if 'Country / Region' in row else 'country_name'
+                        col_n = 'Opportunistic Niches' if 'Opportunistic Niches' in row else 'opportunistic_niches'
+                        c_val = str(row.get(col_c, '')).strip().lower()
+                        n_val = str(row.get(col_n, '')).strip().lower()
+                        if c_val and c_val not in ['unknown', 'none', 'nan']:
+                            ent_key = ('region', c_val, n_val)
+                            if ent_key in seen_entities:
+                                remove = True
+                                reason = f"Duplicate emerging region entry ('{row.get(col_c)}')"
+                            else:
+                                seen_entities.add(ent_key)
                     elif 'company_name' in row:
                         c = str(row.get('company_name', '')).strip().lower()
                         if c and c not in ['unknown', 'none', 'nan']:
@@ -217,6 +235,8 @@ def clean_matrix(output_file: str, logger: logging.Logger):
                     item_label = str(row['Product Name']).strip()
                 elif 'product_name' in row and pd.notna(row['product_name']):
                     item_label = str(row['product_name']).strip()
+                elif 'Country / Region' in row and pd.notna(row['Country / Region']):
+                    item_label = str(row['Country / Region']).strip()
                 elif 'property_title' in row and pd.notna(row['property_title']):
                     item_label = str(row['property_title']).strip()
                 elif 'company_name' in row and pd.notna(row['company_name']):
