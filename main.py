@@ -6800,6 +6800,8 @@ IMPORTANT: Return clean niche titles without embedding the niche code or number 
         from typing import List
         from datetime import datetime
         import pandas as pd
+        from google.genai import types
+        from llm_fallback import generate_with_fallback
 
         class EmergingRegionOpportunity(BaseModel):
             country_name: str = Field(description="Emerging country name, e.g. 'Brazil', 'Vietnam', 'Kenya', 'Poland', 'Colombia'")
